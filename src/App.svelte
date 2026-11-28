@@ -303,7 +303,7 @@
             />
           </div>
 
-          <div class="flex gap-2 border-t border-line pt-3">
+          <div class="flex justify-end gap-2 border-t border-line pt-3">
             <Button variant="primary" size="sm" on:click={() => (running = !running)}>
               {#if running}
                 <Pause class="h-3.5 w-3.5" />
