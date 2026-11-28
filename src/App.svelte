@@ -33,9 +33,9 @@
 
   let running = true;
   let muted = false;
-  let symmetry = 'snowflake'; // 'snowflake' | 'freeform'
+  let symmetry = 'hex'; // 'hex' | 'snowflake' | 'freeform'
   let speed = 'brisk'; // 'calm' | 'brisk' | 'blizzard'
-  let walkerRate = 16;
+  let walkerRate = 24;
   let stickiness = '0.7'; // '1' | '0.7' | '0.35'
   let palette = 'ice'; // 'ice' | 'amber' | 'mono'
 
@@ -44,6 +44,7 @@
   let generation = 0;
 
   const symmetryOptions = [
+    { value: 'hex', label: 'Hex Real' },
     { value: 'snowflake', label: '6-Fold' },
     { value: 'freeform', label: 'Freeform' }
   ];
@@ -92,6 +93,18 @@
     ctx.fillRect(0, 0, GRID_SIZE * CELL_PX, GRID_SIZE * CELL_PX);
   }
 
+  function cellDrawPos(x, y) {
+    if (symmetry === 'hex') {
+      const hexH = CELL_PX * 0.866;
+      const yOffset = (GRID_SIZE * (CELL_PX - hexH)) / 2;
+      return {
+        px: (x + ((y & 1) === 1 ? 0.5 : 0)) * CELL_PX,
+        py: yOffset + y * hexH
+      };
+    }
+    return { px: x * CELL_PX, py: y * CELL_PX };
+  }
+
   function redrawAll() {
     if (!ctx) return;
     clearCanvasBackground();
@@ -99,8 +112,9 @@
       for (let x = 0; x < GRID_SIZE; x += 1) {
         const gen = lattice.grid[lattice.idx(x, y)];
         if (gen !== 0) {
+          const { px, py } = cellDrawPos(x, y);
           ctx.fillStyle = getCellColor(gen);
-          ctx.fillRect(x * CELL_PX, y * CELL_PX, CELL_PX, CELL_PX);
+          ctx.fillRect(px, py, CELL_PX, CELL_PX);
         }
       }
     }
@@ -109,8 +123,9 @@
   function drawCells(cells) {
     if (!ctx || cells.length === 0) return;
     for (const c of cells) {
+      const { px, py } = cellDrawPos(c.x, c.y);
       ctx.fillStyle = getCellColor(c.gen);
-      ctx.fillRect(c.x * CELL_PX, c.y * CELL_PX, CELL_PX, CELL_PX);
+      ctx.fillRect(px, py, CELL_PX, CELL_PX);
     }
   }
 
@@ -133,8 +148,14 @@
     const rect = canvasEl.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width;
     const ny = (e.clientY - rect.top) / rect.height;
-    const gx = Math.floor(nx * GRID_SIZE);
-    const gy = Math.floor(ny * GRID_SIZE);
+    let gx = Math.floor(nx * GRID_SIZE);
+    let gy = Math.floor(ny * GRID_SIZE);
+    if (symmetry === 'hex') {
+      const hexH = CELL_PX * 0.866;
+      const yOffset = (GRID_SIZE * (CELL_PX - hexH)) / 2;
+      gy = Math.floor((ny * GRID_SIZE * CELL_PX - yOffset) / hexH);
+      gx = Math.floor(nx * GRID_SIZE - ((gy & 1) === 1 ? 0.5 : 0));
+    }
 
     const added = lattice.seedAt(gx, gy, symmetry);
     drawCells(added);
@@ -170,7 +191,7 @@
 
   function tick() {
     if (running) {
-      const effectiveWalkers = symmetry === 'freeform' ? walkerRate * 2 : walkerRate;
+      const effectiveWalkers = symmetry === 'snowflake' ? walkerRate : walkerRate * 2;
       const frozen = lattice.stepBatch({
         walkers: effectiveWalkers,
         symmetry,
@@ -242,13 +263,13 @@
         <div class="space-y-3">
           <div>
             <span
-              use:tooltip={{ text: '6-Fold mirrors each crystal across 60° symmetry; Freeform grows organic branching dendrites' }}
+              use:tooltip={{ text: 'Hex Real grows independent random walkers on a true hexagonal ice lattice; 6-Fold mirrors 60° symmetry; Freeform is isotropic DLA' }}
               class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
-            >Symmetry</span>
+            >Lattice mode</span>
             <SegmentedControl
               options={symmetryOptions}
               bind:value={symmetry}
-              label="Symmetry"
+              label="Lattice mode"
               size="sm"
               full
             />
