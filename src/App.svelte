@@ -62,6 +62,21 @@
     { value: 'freeform', label: 'Freeform' }
   ];
 
+  const MODEL_NOTES = {
+    reiter: {
+      ref: 'Reiter (2005) Hexagonal PDE',
+      body: 'Solves discrete 6-neighbor vapor diffusion (∇²u). Exposed tips collect more vapor than flat faces (Berg effect), forming real plates or dendrites based on β.'
+    },
+    hex: {
+      ref: 'Hexagonal Ice Ih + DLA',
+      body: 'Independent Brownian walkers diffuse along 60° hexagonal axes and freeze with tip-growth bias, creating asymmetric natural frost crystals.'
+    },
+    freeform: {
+      ref: 'Witten–Sander (1981) DLA',
+      body: 'Isotropic Diffusion-Limited Aggregation: random walkers stick on contact, producing fractal dendrites via screening without lattice anisotropy.'
+    }
+  };
+
   const speedOptions = [
     { value: 'calm', label: 'Calm' },
     { value: 'brisk', label: 'Brisk' },
@@ -321,6 +336,12 @@
               full
               on:change={resetWithCenterSeed}
             />
+            {#if MODEL_NOTES[symmetry]}
+              <div class="mt-2 border-l-2 border-ink-soft pl-2.5 text-[11px] leading-snug">
+                <div class="font-semibold text-ink">{MODEL_NOTES[symmetry].ref}</div>
+                <p class="mt-0.5 text-ink-soft">{MODEL_NOTES[symmetry].body}</p>
+              </div>
+            {/if}
           </div>
 
           <div class="space-y-2">
