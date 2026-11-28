@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import { DlaLattice } from '../src/lib/dla.js';
+import { ReiterSnowflake } from '../src/lib/reiter.js';
+
+const reiter = new ReiterSnowflake(60);
+const rSeed = reiter.seedAt(30, 30);
+assert.equal(rSeed.length, 1, 'Reiter seed should freeze 1 center cell');
+const rGrown = reiter.step(35);
+assert.ok(rGrown.length > 0, 'Reiter vapor-diffusion PDE should freeze neighboring hex cells');
+assert.ok(reiter.crystalCount > 1);
 
 const hexDla = new DlaLattice(80);
 const hexSeed = hexDla.seedAt(40, 40, 'hex');

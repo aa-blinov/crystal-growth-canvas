@@ -4,10 +4,12 @@
   import { Download, Moon, Pause, Play, RotateCcw, Snowflake, Sun, Volume2, VolumeX } from 'lucide-svelte';
   import { CrystalSynth } from './lib/audio.js';
   import { DlaLattice } from './lib/dla.js';
+  import { ReiterSnowflake } from './lib/reiter.js';
 
   const MODE_KEY = 'crystal-growth-canvas:mode';
-  const GRID_SIZE = 220;
-  const CELL_PX = 3;
+  const CANVAS_PX = 660;
+  const DLA_SIZE = 220;
+  const REITER_SIZE = 180;
 
   function loadInitialMode() {
     try {
@@ -24,7 +26,8 @@
     document.documentElement.setAttribute('data-mode', mode);
   }
 
-  const lattice = new DlaLattice(GRID_SIZE);
+  const lattice = new DlaLattice(DLA_SIZE);
+  const reiter = new ReiterSnowflake(REITER_SIZE);
   const synth = new CrystalSynth();
 
   let canvasEl;
@@ -33,9 +36,11 @@
 
   let running = true;
   let muted = false;
-  let symmetry = 'hex'; // 'hex' | 'snowflake' | 'freeform'
+  let symmetry = 'reiter'; // 'reiter' | 'hex' | 'freeform'
   let speed = 'brisk'; // 'calm' | 'brisk' | 'blizzard'
   let walkerRate = 24;
+  let pdeStepsPerFrame = 3;
+  let beta = 0.54; // Ambient vapor supersaturation for Reiter PDE
   let stickiness = '0.7'; // '1' | '0.7' | '0.35'
   let palette = 'ice'; // 'ice' | 'amber' | 'mono'
 
@@ -43,9 +48,12 @@
   let seedCount = 0;
   let generation = 0;
 
+  $: activeSize = symmetry === 'reiter' ? REITER_SIZE : DLA_SIZE;
+  $: cellPx = CANVAS_PX / activeSize;
+
   const symmetryOptions = [
-    { value: 'hex', label: 'Hex Real' },
-    { value: 'snowflake', label: '6-Fold' },
+    { value: 'reiter', label: 'Physics PDE' },
+    { value: 'hex', label: 'Hex DLA' },
     { value: 'freeform', label: 'Freeform' }
   ];
 
@@ -68,9 +76,11 @@
   ];
 
   const SPEED_WALKERS = { calm: 6, brisk: 16, blizzard: 40 };
+  const SPEED_PDE = { calm: 1, brisk: 3, blizzard: 6 };
 
   function handleSpeedPreset() {
     walkerRate = SPEED_WALKERS[speed] || 16;
+    pdeStepsPerFrame = SPEED_PDE[speed] || 3;
   }
 
   function getCellColor(gen) {
@@ -90,31 +100,32 @@
   function clearCanvasBackground() {
     if (!ctx) return;
     ctx.fillStyle = mode === 'dark' ? '#1d2021' : '#f2e5bc';
-    ctx.fillRect(0, 0, GRID_SIZE * CELL_PX, GRID_SIZE * CELL_PX);
+    ctx.fillRect(0, 0, CANVAS_PX, CANVAS_PX);
   }
 
   function cellDrawPos(x, y) {
-    if (symmetry === 'hex') {
-      const hexH = CELL_PX * 0.866;
-      const yOffset = (GRID_SIZE * (CELL_PX - hexH)) / 2;
+    if (symmetry === 'hex' || symmetry === 'reiter') {
+      const hexH = cellPx * 0.866;
+      const yOffset = (activeSize * (cellPx - hexH)) / 2;
       return {
-        px: (x + ((y & 1) === 1 ? 0.5 : 0)) * CELL_PX,
+        px: (x + ((y & 1) === 1 ? 0.5 : 0)) * cellPx,
         py: yOffset + y * hexH
       };
     }
-    return { px: x * CELL_PX, py: y * CELL_PX };
+    return { px: x * cellPx, py: y * cellPx };
   }
 
   function redrawAll() {
     if (!ctx) return;
     clearCanvasBackground();
-    for (let y = 0; y < GRID_SIZE; y += 1) {
-      for (let x = 0; x < GRID_SIZE; x += 1) {
-        const gen = lattice.grid[lattice.idx(x, y)];
+    const grid = symmetry === 'reiter' ? reiter.frozenGen : lattice.grid;
+    for (let y = 0; y < activeSize; y += 1) {
+      for (let x = 0; x < activeSize; x += 1) {
+        const gen = grid[y * activeSize + x];
         if (gen !== 0) {
           const { px, py } = cellDrawPos(x, y);
           ctx.fillStyle = getCellColor(gen);
-          ctx.fillRect(px, py, CELL_PX, CELL_PX);
+          ctx.fillRect(px, py, Math.ceil(cellPx), Math.ceil(cellPx));
         }
       }
     }
@@ -122,24 +133,32 @@
 
   function drawCells(cells) {
     if (!ctx || cells.length === 0) return;
+    const drawSize = Math.ceil(cellPx);
     for (const c of cells) {
       const { px, py } = cellDrawPos(c.x, c.y);
       ctx.fillStyle = getCellColor(c.gen);
-      ctx.fillRect(px, py, CELL_PX, CELL_PX);
+      ctx.fillRect(px, py, drawSize, drawSize);
     }
   }
 
   function syncStats() {
-    crystalCount = lattice.crystalCount;
-    seedCount = lattice.seeds.length;
-    generation = lattice.generation;
+    const active = symmetry === 'reiter' ? reiter : lattice;
+    crystalCount = active.crystalCount;
+    seedCount = active.seeds.length;
+    generation = active.generation;
   }
 
   function resetWithCenterSeed() {
-    lattice.reset();
     clearCanvasBackground();
-    const seeded = lattice.seedAt(lattice.center, lattice.center, symmetry);
-    drawCells(seeded);
+    if (symmetry === 'reiter') {
+      reiter.reset(beta);
+      const seeded = reiter.seedAt(reiter.center, reiter.center);
+      drawCells(seeded);
+    } else {
+      lattice.reset();
+      const seeded = lattice.seedAt(lattice.center, lattice.center, symmetry);
+      drawCells(seeded);
+    }
     syncStats();
   }
 
@@ -148,16 +167,19 @@
     const rect = canvasEl.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width;
     const ny = (e.clientY - rect.top) / rect.height;
-    let gx = Math.floor(nx * GRID_SIZE);
-    let gy = Math.floor(ny * GRID_SIZE);
-    if (symmetry === 'hex') {
-      const hexH = CELL_PX * 0.866;
-      const yOffset = (GRID_SIZE * (CELL_PX - hexH)) / 2;
-      gy = Math.floor((ny * GRID_SIZE * CELL_PX - yOffset) / hexH);
-      gx = Math.floor(nx * GRID_SIZE - ((gy & 1) === 1 ? 0.5 : 0));
+    let gx = Math.floor(nx * activeSize);
+    let gy = Math.floor(ny * activeSize);
+    if (symmetry === 'hex' || symmetry === 'reiter') {
+      const hexH = cellPx * 0.866;
+      const yOffset = (activeSize * (cellPx - hexH)) / 2;
+      gy = Math.floor((ny * CANVAS_PX - yOffset) / hexH);
+      gx = Math.floor(nx * activeSize - ((gy & 1) === 1 ? 0.5 : 0));
     }
 
-    const added = lattice.seedAt(gx, gy, symmetry);
+    const added =
+      symmetry === 'reiter'
+        ? reiter.seedAt(gx, gy)
+        : lattice.seedAt(gx, gy, symmetry);
     drawCells(added);
     syncStats();
     synth.playSeedClick();
@@ -191,12 +213,17 @@
 
   function tick() {
     if (running) {
-      const effectiveWalkers = symmetry === 'snowflake' ? walkerRate : walkerRate * 2;
-      const frozen = lattice.stepBatch({
-        walkers: effectiveWalkers,
-        symmetry,
-        stickiness: Number(stickiness) || 0.7
-      });
+      let frozen = [];
+      if (symmetry === 'reiter') {
+        reiter.beta = beta;
+        frozen = reiter.step(pdeStepsPerFrame);
+      } else {
+        frozen = lattice.stepBatch({
+          walkers: walkerRate * 2,
+          symmetry,
+          stickiness: Number(stickiness) || 0.7
+        });
+      }
       if (frozen.length > 0) {
         drawCells(frozen);
         syncStats();
@@ -263,21 +290,22 @@
         <div class="space-y-3">
           <div>
             <span
-              use:tooltip={{ text: 'Hex Real grows independent random walkers on a true hexagonal ice lattice; 6-Fold mirrors 60° symmetry; Freeform is isotropic DLA' }}
+              use:tooltip={{ text: 'Physics PDE solves Reiter (2005) hexagonal vapor diffusion (∇²u); Hex DLA & Freeform simulate stochastic random walkers' }}
               class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
-            >Lattice mode</span>
+            >Physics model</span>
             <SegmentedControl
               options={symmetryOptions}
               bind:value={symmetry}
-              label="Lattice mode"
+              label="Physics model"
               size="sm"
               full
+              on:change={resetWithCenterSeed}
             />
           </div>
 
           <div class="space-y-2">
             <span
-              use:tooltip={{ text: 'Number of diffusing random walkers simulated per animation frame (auto-boosted 2x in Freeform)' }}
+              use:tooltip={{ text: symmetry === 'reiter' ? 'PDE vapor diffusion steps per frame' : 'Diffusing random walkers simulated per frame' }}
               class="inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
             >Growth speed</span>
             <SegmentedControl
@@ -288,29 +316,58 @@
               full
               on:change={handleSpeedPreset}
             />
-            <Slider
-              aria-label="Walkers per frame"
-              min={2}
-              max={80}
-              step={2}
-              bind:value={walkerRate}
-              format={(v) => `${v}/frame`}
-            />
+            {#if symmetry === 'reiter'}
+              <Slider
+                aria-label="PDE steps per frame"
+                min={1}
+                max={8}
+                step={1}
+                bind:value={pdeStepsPerFrame}
+                format={(v) => `${v} steps/f`}
+              />
+            {:else}
+              <Slider
+                aria-label="Walkers per frame"
+                min={2}
+                max={80}
+                step={2}
+                bind:value={walkerRate}
+                format={(v) => `${v}/frame`}
+              />
+            {/if}
           </div>
 
-          <div>
-            <span
-              use:tooltip={{ text: 'Probability a walker freezes on contact; lower values create thinner, more delicate branches' }}
-              class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
-            >Stickiness</span>
-            <SegmentedControl
-              options={stickinessOptions}
-              bind:value={stickiness}
-              label="Stickiness"
-              size="sm"
-              full
-            />
-          </div>
+          {#if symmetry === 'reiter'}
+            <div>
+              <span
+                use:tooltip={{ text: 'Background water vapor supersaturation (β): ~0.42 forms plates, ~0.54 forms stellar dendrites, ~0.68 forms fern-like crystals' }}
+                class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
+              >Supersaturation (β)</span>
+              <Slider
+                aria-label="Ambient vapor supersaturation"
+                min={0.38}
+                max={0.78}
+                step={0.02}
+                bind:value={beta}
+                format={(v) => v.toFixed(2)}
+                on:change={resetWithCenterSeed}
+              />
+            </div>
+          {:else}
+            <div>
+              <span
+                use:tooltip={{ text: 'Probability a walker freezes on contact; lower values create thinner, more delicate branches' }}
+                class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
+              >Stickiness</span>
+              <SegmentedControl
+                options={stickinessOptions}
+                bind:value={stickiness}
+                label="Stickiness"
+                size="sm"
+                full
+              />
+            </div>
+          {/if}
 
           <div>
             <span class="mb-1 block text-[11px] uppercase tracking-wider text-ink-soft">Palette</span>
@@ -373,8 +430,8 @@
       <div class="overflow-hidden rounded-ui border border-line bg-surface p-2">
         <canvas
           bind:this={canvasEl}
-          width={GRID_SIZE * CELL_PX}
-          height={GRID_SIZE * CELL_PX}
+          width={CANVAS_PX}
+          height={CANVAS_PX}
           on:pointerdown={handleCanvasPointer}
           class="mx-auto block aspect-square w-full max-w-[660px] cursor-crosshair rounded-ui"
         ></canvas>
