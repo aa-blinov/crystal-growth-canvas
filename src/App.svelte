@@ -1,0 +1,350 @@
+<script>
+  import { onDestroy, onMount } from 'svelte';
+  import { Button, SegmentedControl, Toaster, toast, tooltip } from '@monos/ui';
+  import { Download, Moon, Pause, Play, RotateCcw, Snowflake, Sun, Volume2, VolumeX } from 'lucide-svelte';
+  import { CrystalSynth } from './lib/audio.js';
+  import { DlaLattice } from './lib/dla.js';
+
+  const MODE_KEY = 'crystal-growth-canvas:mode';
+  const GRID_SIZE = 220;
+  const CELL_PX = 3;
+
+  function loadInitialMode() {
+    try {
+      const saved = localStorage.getItem(MODE_KEY);
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 'dark';
+  }
+
+  let mode = loadInitialMode();
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-mode', mode);
+  }
+
+  const lattice = new DlaLattice(GRID_SIZE);
+  const synth = new CrystalSynth();
+
+  let canvasEl;
+  let ctx;
+  let rafId = null;
+
+  let running = true;
+  let muted = false;
+  let symmetry = 'snowflake'; // 'snowflake' | 'freeform'
+  let speed = 'brisk'; // 'calm' | 'brisk' | 'blizzard'
+  let stickiness = '0.7'; // '1' | '0.7' | '0.35'
+  let palette = 'ice'; // 'ice' | 'amber' | 'mono'
+
+  let crystalCount = 0;
+  let seedCount = 0;
+  let generation = 0;
+
+  const symmetryOptions = [
+    { value: 'snowflake', label: '6-Fold' },
+    { value: 'freeform', label: 'Freeform' }
+  ];
+
+  const speedOptions = [
+    { value: 'calm', label: 'Calm' },
+    { value: 'brisk', label: 'Brisk' },
+    { value: 'blizzard', label: 'Blizzard' }
+  ];
+
+  const stickinessOptions = [
+    { value: '1', label: 'Dense' },
+    { value: '0.7', label: 'Branch' },
+    { value: '0.35', label: 'Delicate' }
+  ];
+
+  const paletteOptions = [
+    { value: 'ice', label: 'Ice' },
+    { value: 'amber', label: 'Amber' },
+    { value: 'mono', label: 'Mono' }
+  ];
+
+  const SPEED_WALKERS = { calm: 5, brisk: 16, blizzard: 40 };
+
+  function getCellColor(gen) {
+    const t = Math.min(1, gen / 650);
+    if (palette === 'amber') {
+      const l = mode === 'dark' ? 80 - t * 28 : 35 + t * 22;
+      return `hsl(${38 - t * 14}, 90%, ${l}%)`;
+    }
+    if (palette === 'mono') {
+      const l = mode === 'dark' ? 92 - t * 38 : 18 + t * 35;
+      return `hsl(0, 0%, ${l}%)`;
+    }
+    const l = mode === 'dark' ? 88 - t * 30 : 32 + t * 22;
+    return `hsl(${192 + t * 24}, 78%, ${l}%)`;
+  }
+
+  function clearCanvasBackground() {
+    if (!ctx) return;
+    ctx.fillStyle = mode === 'dark' ? '#1d2021' : '#f2e5bc';
+    ctx.fillRect(0, 0, GRID_SIZE * CELL_PX, GRID_SIZE * CELL_PX);
+  }
+
+  function redrawAll() {
+    if (!ctx) return;
+    clearCanvasBackground();
+    for (let y = 0; y < GRID_SIZE; y += 1) {
+      for (let x = 0; x < GRID_SIZE; x += 1) {
+        const gen = lattice.grid[lattice.idx(x, y)];
+        if (gen !== 0) {
+          ctx.fillStyle = getCellColor(gen);
+          ctx.fillRect(x * CELL_PX, y * CELL_PX, CELL_PX, CELL_PX);
+        }
+      }
+    }
+  }
+
+  function drawCells(cells) {
+    if (!ctx || cells.length === 0) return;
+    for (const c of cells) {
+      ctx.fillStyle = getCellColor(c.gen);
+      ctx.fillRect(c.x * CELL_PX, c.y * CELL_PX, CELL_PX, CELL_PX);
+    }
+  }
+
+  function syncStats() {
+    crystalCount = lattice.crystalCount;
+    seedCount = lattice.seeds.length;
+    generation = lattice.generation;
+  }
+
+  function resetWithCenterSeed() {
+    lattice.reset();
+    clearCanvasBackground();
+    const seeded = lattice.seedAt(lattice.center, lattice.center, symmetry);
+    drawCells(seeded);
+    syncStats();
+  }
+
+  function handleCanvasPointer(e) {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top) / rect.height;
+    const gx = Math.floor(nx * GRID_SIZE);
+    const gy = Math.floor(ny * GRID_SIZE);
+
+    const added = lattice.seedAt(gx, gy, symmetry);
+    drawCells(added);
+    syncStats();
+    synth.playSeedClick();
+  }
+
+  function toggleAudio() {
+    muted = !muted;
+    synth.setMuted(muted);
+    if (!muted) synth.playSeedClick();
+  }
+
+  function toggleMode() {
+    mode = mode === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-mode', mode);
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+    redrawAll();
+  }
+
+  function downloadPng() {
+    if (!canvasEl) return;
+    const a = document.createElement('a');
+    a.href = canvasEl.toDataURL('image/png');
+    a.download = `crystal-frost-${Date.now()}.png`;
+    a.click();
+    toast({ title: 'Frost snapshot downloaded', duration: 1600 });
+  }
+
+  function tick() {
+    if (running) {
+      const frozen = lattice.stepBatch({
+        walkers: SPEED_WALKERS[speed] || 16,
+        symmetry,
+        stickiness: Number(stickiness) || 0.7
+      });
+      if (frozen.length > 0) {
+        drawCells(frozen);
+        syncStats();
+        synth.playFreezeChime(frozen[0].gen);
+      }
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  onMount(() => {
+    if (canvasEl) {
+      ctx = canvasEl.getContext('2d');
+      resetWithCenterSeed();
+    }
+    rafId = requestAnimationFrame(tick);
+  });
+
+  onDestroy(() => {
+    if (rafId) cancelAnimationFrame(rafId);
+  });
+</script>
+
+<div class="flex min-h-screen flex-col bg-canvas font-mono text-ink">
+  <header class="border-b border-line bg-canvas px-3 py-2.5 sm:px-5">
+    <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
+      <div class="flex min-w-0 items-center gap-2">
+        <Snowflake class="h-4 w-4 shrink-0 text-ink-soft" />
+        <span class="text-sm font-semibold text-ink sm:text-base">crystal-growth-canvas</span>
+        <span class="hidden text-xs text-ink-faint md:inline">│ DLA Frost + OscillatorNode Audio</span>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <Button variant={muted ? 'ghost' : 'secondary'} size="sm" on:click={toggleAudio} title="Toggle WebAudio chimes">
+          {#if muted}
+            <VolumeX class="h-3.5 w-3.5" />
+          {:else}
+            <Volume2 class="h-3.5 w-3.5" />
+          {/if}
+          <span class="hidden sm:inline">{muted ? 'Muted' : 'Audio'}</span>
+        </Button>
+        <Button variant="ghost" size="sm" on:click={downloadPng} title="Save PNG snapshot">
+          <Download class="h-3.5 w-3.5" />
+          <span class="hidden sm:inline">PNG</span>
+        </Button>
+        <Button variant="secondary" size="sm" on:click={toggleMode} aria-label="Toggle color mode">
+          {#if mode === 'light'}
+            <Moon class="h-3.5 w-3.5" />
+          {:else}
+            <Sun class="h-3.5 w-3.5" />
+          {/if}
+        </Button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-4 px-3 py-4 sm:px-5 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-start">
+    <aside class="order-last space-y-4 lg:order-first">
+      <section class="rounded-ui border border-line bg-surface p-3.5">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-ink">Frost Controls</h2>
+          <span class="text-[11px] text-ink-faint">{running ? 'Growing' : 'Paused'}</span>
+        </div>
+
+        <div class="space-y-3">
+          <div>
+            <span
+              use:tooltip={{ text: '6-Fold mirrors each crystal across 60° symmetry; Freeform grows organic branching dendrites' }}
+              class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
+            >Symmetry</span>
+            <SegmentedControl
+              options={symmetryOptions}
+              bind:value={symmetry}
+              label="Symmetry"
+              size="sm"
+              full
+            />
+          </div>
+
+          <div>
+            <span
+              use:tooltip={{ text: 'Number of diffusing random walkers simulated per animation frame' }}
+              class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
+            >Growth speed</span>
+            <SegmentedControl
+              options={speedOptions}
+              bind:value={speed}
+              label="Growth speed"
+              size="sm"
+              full
+            />
+          </div>
+
+          <div>
+            <span
+              use:tooltip={{ text: 'Probability a walker freezes on contact; lower values create thinner, more delicate branches' }}
+              class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
+            >Stickiness</span>
+            <SegmentedControl
+              options={stickinessOptions}
+              bind:value={stickiness}
+              label="Stickiness"
+              size="sm"
+              full
+            />
+          </div>
+
+          <div>
+            <span class="mb-1 block text-[11px] uppercase tracking-wider text-ink-soft">Palette</span>
+            <SegmentedControl
+              options={paletteOptions}
+              bind:value={palette}
+              label="Palette"
+              size="sm"
+              full
+              on:change={redrawAll}
+            />
+          </div>
+
+          <div class="flex gap-2 border-t border-line pt-3">
+            <Button variant="primary" size="sm" on:click={() => (running = !running)}>
+              {#if running}
+                <Pause class="h-3.5 w-3.5" />
+                <span>Pause</span>
+              {:else}
+                <Play class="h-3.5 w-3.5" />
+                <span>Grow</span>
+              {/if}
+            </Button>
+            <Button variant="secondary" size="sm" on:click={resetWithCenterSeed}>
+              <RotateCcw class="h-3.5 w-3.5" />
+              <span>Reseed</span>
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <section class="rounded-ui border border-line bg-surface p-3.5 text-xs">
+        <div class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Lattice Stats</div>
+        <div class="space-y-1.5 tabular-nums">
+          <div class="flex justify-between">
+            <span
+              use:tooltip={{ text: 'Total frozen ice cells on the 220x220 DLA lattice' }}
+              class="cursor-help text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
+            >Frozen cells</span>
+            <span class="font-semibold text-ink">{crystalCount}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-ink-soft">Seeds planted</span>
+            <span class="font-semibold text-ink">{seedCount}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-ink-soft">Branch gen</span>
+            <span class="font-semibold text-ink">{generation}</span>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <section class="min-w-0 space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
+        <span>Click or tap anywhere on the canvas to seed a new ice crystal.</span>
+        <span class="text-[11px] text-ink-faint">Pure OscillatorNode synthesis (0 audio files)</span>
+      </div>
+
+      <div class="overflow-hidden rounded-ui border border-line bg-surface p-2">
+        <canvas
+          bind:this={canvasEl}
+          width={GRID_SIZE * CELL_PX}
+          height={GRID_SIZE * CELL_PX}
+          on:pointerdown={handleCanvasPointer}
+          class="mx-auto block aspect-square w-full max-w-[660px] cursor-crosshair rounded-ui"
+        ></canvas>
+      </div>
+    </section>
+  </main>
+
+  <Toaster />
+</div>
