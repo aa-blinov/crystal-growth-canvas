@@ -48,8 +48,13 @@
   let seedCount = 0;
   let generation = 0;
 
-  $: activeSize = symmetry === 'reiter' ? REITER_SIZE : DLA_SIZE;
-  $: cellPx = CANVAS_PX / activeSize;
+  function getActiveSize() {
+    return symmetry === 'reiter' ? REITER_SIZE : DLA_SIZE;
+  }
+
+  function getCellPx() {
+    return CANVAS_PX / getActiveSize();
+  }
 
   const symmetryOptions = [
     { value: 'reiter', label: 'Physics PDE' },
@@ -104,28 +109,32 @@
   }
 
   function cellDrawPos(x, y) {
+    const size = getActiveSize();
+    const pxSize = getCellPx();
     if (symmetry === 'hex' || symmetry === 'reiter') {
-      const hexH = cellPx * 0.866;
-      const yOffset = (activeSize * (cellPx - hexH)) / 2;
+      const hexH = pxSize * 0.866;
+      const yOffset = (size * (pxSize - hexH)) / 2;
       return {
-        px: (x + ((y & 1) === 1 ? 0.5 : 0)) * cellPx,
+        px: (x + ((y & 1) === 1 ? 0.5 : 0)) * pxSize,
         py: yOffset + y * hexH
       };
     }
-    return { px: x * cellPx, py: y * cellPx };
+    return { px: x * pxSize, py: y * pxSize };
   }
 
   function redrawAll() {
     if (!ctx) return;
     clearCanvasBackground();
+    const size = getActiveSize();
+    const drawSize = Math.ceil(getCellPx());
     const grid = symmetry === 'reiter' ? reiter.frozenGen : lattice.grid;
-    for (let y = 0; y < activeSize; y += 1) {
-      for (let x = 0; x < activeSize; x += 1) {
-        const gen = grid[y * activeSize + x];
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const gen = grid[y * size + x];
         if (gen !== 0) {
           const { px, py } = cellDrawPos(x, y);
           ctx.fillStyle = getCellColor(gen);
-          ctx.fillRect(px, py, Math.ceil(cellPx), Math.ceil(cellPx));
+          ctx.fillRect(px, py, drawSize, drawSize);
         }
       }
     }
@@ -133,7 +142,7 @@
 
   function drawCells(cells) {
     if (!ctx || cells.length === 0) return;
-    const drawSize = Math.ceil(cellPx);
+    const drawSize = Math.ceil(getCellPx());
     for (const c of cells) {
       const { px, py } = cellDrawPos(c.x, c.y);
       ctx.fillStyle = getCellColor(c.gen);
@@ -164,16 +173,18 @@
 
   function handleCanvasPointer(e) {
     if (!canvasEl) return;
+    const size = getActiveSize();
+    const pxSize = getCellPx();
     const rect = canvasEl.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width;
     const ny = (e.clientY - rect.top) / rect.height;
-    let gx = Math.floor(nx * activeSize);
-    let gy = Math.floor(ny * activeSize);
+    let gx = Math.floor(nx * size);
+    let gy = Math.floor(ny * size);
     if (symmetry === 'hex' || symmetry === 'reiter') {
-      const hexH = cellPx * 0.866;
-      const yOffset = (activeSize * (cellPx - hexH)) / 2;
+      const hexH = pxSize * 0.866;
+      const yOffset = (size * (pxSize - hexH)) / 2;
       gy = Math.floor((ny * CANVAS_PX - yOffset) / hexH);
-      gx = Math.floor(nx * activeSize - ((gy & 1) === 1 ? 0.5 : 0));
+      gx = Math.floor(nx * size - ((gy & 1) === 1 ? 0.5 : 0));
     }
 
     const added =
