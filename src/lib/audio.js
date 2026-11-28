@@ -5,13 +5,14 @@ export class CrystalSynth {
   constructor() {
     this.ctx = null;
     this.muted = false;
-    this.volume = 0.25;
+    this.volume = 0.6;
     this.lastChimeAt = 0;
   }
 
-  ensureContext() {
+  ensureContext(allowCreate = false) {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
+      if (!allowCreate) return null;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
@@ -22,15 +23,29 @@ export class CrystalSynth {
     return this.ctx;
   }
 
+  unlock() {
+    if (this.muted) return;
+    this.ensureContext(true);
+  }
+
   setMuted(nextMuted) {
     this.muted = Boolean(nextMuted);
+    if (!this.muted) this.ensureContext(true);
   }
 
   playSeedClick() {
     if (this.muted) return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    const ctx = this.ensureContext(true);
+    if (!ctx || ctx.state !== 'running') {
+      if (ctx && ctx.state === 'suspended') {
+        void ctx.resume().then(() => this.triggerSeedTone(ctx));
+      }
+      return;
+    }
+    this.triggerSeedTone(ctx);
+  }
 
+  triggerSeedTone(ctx) {
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -39,25 +54,25 @@ export class CrystalSynth {
     osc.frequency.setValueAtTime(784, now);
     osc.frequency.exponentialRampToValueAtTime(1318.5, now + 0.055);
 
-    const peak = 0.08 * this.volume;
+    const peak = 0.18 * this.volume;
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(peak, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.095);
+    osc.stop(now + 0.11);
   }
 
   playFreezeChime(seedIndex = 0) {
     if (this.muted) return;
     const nowMs = performance.now();
-    if (nowMs - this.lastChimeAt < 85) return;
-    this.lastChimeAt = nowMs;
+    if (nowMs - this.lastChimeAt < 90) return;
 
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    const ctx = this.ensureContext(false);
+    if (!ctx || ctx.state !== 'running') return;
+    this.lastChimeAt = nowMs;
 
     const now = ctx.currentTime;
     const baseFreq = CRYSTAL_SCALE[Math.abs(seedIndex) % CRYSTAL_SCALE.length];
@@ -72,7 +87,7 @@ export class CrystalSynth {
     overtone.type = 'sine';
     overtone.frequency.setValueAtTime(baseFreq * 2, now);
 
-    const peak = 0.05 * this.volume;
+    const peak = 0.12 * this.volume;
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(peak, now + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);

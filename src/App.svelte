@@ -234,11 +234,20 @@
   }
 
   onMount(() => {
+    const unlock = () => synth.unlock();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+
     if (canvasEl) {
       ctx = canvasEl.getContext('2d');
       resetWithCenterSeed();
     }
     rafId = requestAnimationFrame(tick);
+
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
   });
 
   onDestroy(() => {
