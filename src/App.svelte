@@ -1,6 +1,6 @@
 <script>
   import { onDestroy, onMount } from 'svelte';
-  import { Button, SegmentedControl, Toaster, toast, tooltip } from '@monos/ui';
+  import { Button, SegmentedControl, Slider, Toaster, toast, tooltip } from '@monos/ui';
   import { Download, Moon, Pause, Play, RotateCcw, Snowflake, Sun, Volume2, VolumeX } from 'lucide-svelte';
   import { CrystalSynth } from './lib/audio.js';
   import { DlaLattice } from './lib/dla.js';
@@ -35,6 +35,7 @@
   let muted = false;
   let symmetry = 'snowflake'; // 'snowflake' | 'freeform'
   let speed = 'brisk'; // 'calm' | 'brisk' | 'blizzard'
+  let walkerRate = 16;
   let stickiness = '0.7'; // '1' | '0.7' | '0.35'
   let palette = 'ice'; // 'ice' | 'amber' | 'mono'
 
@@ -65,7 +66,11 @@
     { value: 'mono', label: 'Mono' }
   ];
 
-  const SPEED_WALKERS = { calm: 5, brisk: 16, blizzard: 40 };
+  const SPEED_WALKERS = { calm: 6, brisk: 16, blizzard: 40 };
+
+  function handleSpeedPreset() {
+    walkerRate = SPEED_WALKERS[speed] || 16;
+  }
 
   function getCellColor(gen) {
     const t = Math.min(1, gen / 650);
@@ -165,8 +170,9 @@
 
   function tick() {
     if (running) {
+      const effectiveWalkers = symmetry === 'freeform' ? walkerRate * 2 : walkerRate;
       const frozen = lattice.stepBatch({
-        walkers: SPEED_WALKERS[speed] || 16,
+        walkers: effectiveWalkers,
         symmetry,
         stickiness: Number(stickiness) || 0.7
       });
@@ -248,10 +254,10 @@
             />
           </div>
 
-          <div>
+          <div class="space-y-2">
             <span
-              use:tooltip={{ text: 'Number of diffusing random walkers simulated per animation frame' }}
-              class="mb-1 inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
+              use:tooltip={{ text: 'Number of diffusing random walkers simulated per animation frame (auto-boosted 2x in Freeform)' }}
+              class="inline-block cursor-help text-[11px] uppercase tracking-wider text-ink-soft underline decoration-dotted decoration-ink-faint underline-offset-2"
             >Growth speed</span>
             <SegmentedControl
               options={speedOptions}
@@ -259,6 +265,15 @@
               label="Growth speed"
               size="sm"
               full
+              on:change={handleSpeedPreset}
+            />
+            <Slider
+              aria-label="Walkers per frame"
+              min={2}
+              max={80}
+              step={2}
+              bind:value={walkerRate}
+              format={(v) => `${v}/frame`}
             />
           </div>
 
